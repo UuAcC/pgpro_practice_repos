@@ -514,6 +514,62 @@ if (len < 0 || len >= (int) sizeof(uint_buf))
              errmsg("UInt64GetNumeric: buffer overflow")));
 ```
 
+---
+
+#### F2.01.02
+
+---
+
+```bash
+postgres=# SELECT array_count_if(ARRAY['foo'::text], 'x == foo');
+ array_count_if 
+----------------
+              1
+(1 row)
+
+postgres=# SELECT array_count_if(ARRAY['5"foo"'::text], 'x == 5"foo"');
+ array_count_if 
+----------------
+              1
+(1 row)
+
+postgres=# SELECT array_count_if(ARRAY['>']::text[], 'x == >');
+ array_count_if 
+----------------
+              1
+(1 row)
+```
+
+<p>Комментарий:</p>
+
+Здесь при обработке предиката лексическим анализатором (`lexical_analyze`) `foo` без кавычек в ветке `else` (начинается со строки 163) становится токеном `T_NUMBER`. В дальнейшем тип токена никак не проверяется, в функции `string_to_datum` эта строка приводится к тексту и обрабатывается как нормальная константа типа `text`. Примерно то же самое происходит в случае `5"foo"` - здесь кавычки воспринимаются как часть константы.
+С символом `>` ситуация немного другая - он действительно уходит в соответствующую ветку и становится `T_GR`, однако тип токена всё ещё не проверяется => он обрабатывается как текстовая константа. Добавление проверки типа токена, по идее, должно исправить проблему и сделать оба случая невозможными (это можно делать на этапе `syntaxical_analize`).
+
+---
+
+#### F2.01.03
+
+---
+
+```bash
+
+postgres=# SELECT array_count_if(ARRAY[1,2,3], 'x == ''3''Z');
+ array_count_if 
+----------------
+              1
+(1 row)
+
+postgres=# SELECT array_count_if(ARRAY['a']::text[], 'x == "a"Z');
+ array_count_if 
+----------------
+              1
+(1 row)
+```
+
+<p>Комментарий:</p>
+
+После обработки константы в двойных / одинарных кавычках, обработка следующего символа пропускается, т.к. выполняется лишний инкремент (строки 133 и 153). После этого инкремента `predicate_string[i]` является следующим за закрывающей кавычкой символом (в данном случае Z), после чего происходит ещё один инкремент в верхнем цикле `for` (строка 77). 
+
 ### Риски и неоднозначность
 
 ---
@@ -569,6 +625,56 @@ Numeric UInt64GetNumeric(uint64_t num) {
 <p>Комментарий:</p>
 
 `uint64_t` - не тип PostgreSQL (он лежит в стандартном хэдере). Предлагаю заменить подходящим типом из нужного хэдера - `uint64`. Замена никак не повлияет на функциональность - в `c.h` тип объявлен буквально так: `typedef uint64_t uint64;`. Кроме того, PostgreSQL версии 12+ требует 99 стандарта C, где int64 гарантированно существует, поэтому проблема минорная.
+
+---
+
+#### F2.02.02
+
+---
+
+```bash
+postgres=# SELECT array_count_if(ARRAY[1,2,3], '5 == 5');
+ERROR:  syntaxical_analize: Invalid token array. First token is not variable
+
+postgres=# SELECT array_count_if(ARRAY[1,2,3], ' 5 == 5');
+ERROR:  syntaxical_analize: Invalid token array format. Array len: 5
+```
+
+<p>Комментарий:</p>
+
+Проблемная строка падает в обоих случаях, но во втором - со странной ошибкой. Тут проблема вообще не очевидная: во втором случае действительно создаётся 5 токенов: `T_VARIABLE` нулевой длины, `T_NUMBER`, `T_EQ`, `T_NUMBER` и `T_END`. Как я понял, это происходит так: 
+1. i = 0, predicate_string[i] == ' ' => символ пропускается
+2. i = 1, predicate_string[i] == '5'. Символ не пропускается, проверяются условия ветки переменной:
+    ```C
+    (token_position == 0 && /* true */
+    
+        (isalpha((unsigned char)predicate_string[i]) || /* false */
+        
+        (unsigned char) predicate_string[i] == '_' || /* false */
+        
+        (i > name_start && /* true, потому что name_start инициализировано нулем */
+        
+        isalnum((unsigned char)predicate_string[i])))) /* true */
+    ```
+    Итого, условие истинно, входим в ветку.
+3. Далее `name_start = i` => `name_start = 1`
+4. Проверяем условия цикла `while`:
+    ```C
+    while (isalpha((unsigned char)predicate_string[i]) || /* false */
+            (unsigned char) predicate_string[i] == '_' || /* false */
+            (i > name_start && /* false, потому что равны */
+            isalnum((unsigned char)predicate_string[i]))) /* true */
+    ```
+    Суммарно условие ложно, ни одной итерации цикла не происходит.
+5. Дальше создается токен: 
+    ```C
+    result[token_position++] = construct_token(T_VARIABLE, &predicate_string[name_start], i - name_start);
+    i--;
+    ```
+    Подставляя значения, получаем `construct_token(T_VARIABLE, &predicate_string[1], 0)`. 
+6. Дальше происходит декремент, и следующая итерация верхнего цикла проходит с i = 1, predicate_string[i] == '5'. Далее исполняется штатно.
+
+Для решения этой проблемы, в теории, можно пробегаться по `result` вплоть до предпоследнего токена включительно (чтобы не рассматривать `T_END`) и отбрасывать токены нулевой длины.
 
 ### Стиль и оформление
 
@@ -692,6 +798,25 @@ default:
 <p>Комментарий:</p>
 
 Весь код после `ereport` по сути мёртвый, т.к. `ereport` не возвращает управление. На исполнение не влияет никак, но можно удалить.
+
+---
+
+#### F2.03.05
+
+---
+
+<p>Строки 266-269, функция syntaxical_analize:</p>
+
+```C
+if (parsed_tokens[op2pos].type != T_SEQ)
+    ereport(ERROR,
+        (errcode(ERRCODE_SYNTAX_ERROR),
+         errmsg("syntaxical_analize: Invalid second operator: %d", parsed_tokens[op2pos].type)));
+```
+
+<p>Комментарий:</p>
+
+Работает корректно + это описано в документации, но почему длинное равенство тоже не работает?
 
 ## Заключение
 
