@@ -6,11 +6,12 @@ import sys
 # 1. Настройки
 # =============================================
 
-FUNCTION_NAME = sys.argv[1]
+USED_BUILD = sys.argv[1]
+FUNCTION_NAME = sys.argv[2]
 
 FILES = {
-    "rel_18_4": f"csv_results_rel_18_4/results_rel_18_4_array_{FUNCTION_NAME}.csv",
-    "master":   f"csv_results_master/results_master_array_{FUNCTION_NAME}.csv",
+    "rel_18_4": f"{USED_BUILD}/csv_results_rel_18_4/results_rel_18_4_array_{FUNCTION_NAME}.csv",
+    "master":   f"{USED_BUILD}/csv_results_master/results_master_array_{FUNCTION_NAME}.csv",
 }
 
 FILE_COLORS = {
@@ -68,8 +69,8 @@ plt.tight_layout()
 # 4. Сохранение и показ
 # =============================================
 
-plt.savefig(f"lat_plots/lat_plot_{FUNCTION_NAME}.png", dpi=200)
+plt.savefig(f"{USED_BUILD}/lat_plots/lat_plot_{FUNCTION_NAME}.png", dpi=200)
 
-show = sys.argv[2]
+show = sys.argv[3]
 if show == "1":
     plt.show()

@@ -13,16 +13,17 @@ DB             = "pgbench_test"
 EXTENSION_NAME = "pg_array_utils"
 
 USED_VERSION   = sys.argv[1]
+USED_BUILD     = sys.argv[2]
 
 HOME        = Path.home()
-INSTALL_DIR = HOME / "postgres" / "install" / USED_VERSION / "debug"
+INSTALL_DIR = HOME / "postgres" / "install" / USED_VERSION / USED_BUILD
 
 PGBENCH = INSTALL_DIR / "bin" / "pgbench"
 PSQL    = INSTALL_DIR / "bin" / "psql"
 
 BASELINE_DIR    = Path("baseline")
 PERF_TESTS_DIR  = Path("perf_tests")
-CSV_RESULTS_DIR = Path(f"csv_results_{USED_VERSION}")
+CSV_RESULTS_DIR = Path(f"{USED_BUILD}/csv_results_{USED_VERSION}")
 TEMP_DIR        = Path("temp_results")
 
 RE_TPS        = re.compile(r"tps\s*=\s*([\d.]+)")
@@ -39,8 +40,8 @@ ALL_FUNCTIONS = [
     "array_repeat",
 ]
 
-if len(sys.argv) > 2:
-    FUNCTIONS = sys.argv[2:]
+if len(sys.argv) > 3:
+    FUNCTIONS = sys.argv[3:]
     invalid = [f for f in FUNCTIONS if f not in ALL_FUNCTIONS]
     if invalid:
         print(f"Ошибка: неизвестные функции {invalid}")
@@ -68,7 +69,7 @@ def extract(regex, text):
 
 def _psql(dbname, sql):
     cmd = [str(PSQL), "-d", dbname, "-v", "ON_ERROR_STOP=1", "-c", sql]
-    if USED_VERSION != "master":
+    if USED_VERSION == "rel_18_4" and USED_BUILD == "debug":
         cmd = [str(PSQL), "-U", "postgres", "-d", dbname,
                "-v", "ON_ERROR_STOP=1", "-c", sql]
     cp = subprocess.run(cmd, capture_output=True, text=True)
@@ -123,7 +124,7 @@ def run_pgbench(script_file, clients, run_num):
            "-T", str(TIME), "-P", "100000",
            "-n", "-M", "prepared",
            "-f", str(script_file), "-d", DB]
-    if USED_VERSION != "master":
+    if USED_VERSION == "rel_18_4" and USED_BUILD == "debug":
         cmd[-2:-2] = ["-U", "postgres"]
 
     with log.open("w") as f:
