@@ -1,0 +1,55 @@
+Hi everyone,
+I have reviewed and tested the v2 patch.
+Summary:
+    Patch applies cleanly: yes
+    make check-world: passed all the tests
+    Implements feature: yes
+    Spec compliant: passed
+    Documentation: correctly updated and reflects the changes of the patch
+Message:
+    I applied the patch to the master branch (commit 4292525584a08f6b8acaa934afad484fe92bc6df) and built the server with the following flags:
+    --enable-debug --enable-cassert --enable-tap-tests CFLAGS="-ggdb -O0 -fno-omit-frame-pointer" CPPFLAGS="-g -O0"
+    I ran `make check-world`, all the tests passed.
+    Tested the EXPLAIN ANALYZE and it works as expected, full logs:
+
+postgres=# CREATE TABLE test_patch (id int, val int);
+CREATE TABLE
+postgres=# INSERT INTO test_patch SELECT generate_series(1, 10000), generate_series(1, 10000);
+INSERT 0 10000
+postgres=# EXPLAIN ANALYZE SELECT * FROM test_patch WHERE val % 2 = 0;
+                                                 QUERY PLAN
+-------------------------------------------------------------------------------------------------------------
+ Seq Scan on test_patch  (cost=0.00..197.55 rows=51 width=8) (actual time=0.222..3.470 rows=5000.00 loops=1)
+   Filter: ((val % 2) = 0)
+   Rows Removed by Filter: 5000.00
+   Buffers: shared hit=89 dirtied=1 written=1
+ Planning:
+   Buffers: shared hit=6
+ Planning Time: 0.128 ms
+ Execution Time: 3.672 ms
+(8 rows)
+
+postgres=# INSERT INTO test_patch SELECT generate_series(10001, 1000000), generate_series(10001, 1000000);
+INSERT 0 990000
+postgres=# EXPLAIN ANALYZE SELECT * FROM test_patch WHERE val % 2 = 0;
+                                                             QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------
+ Gather  (cost=1000.00..12062.53 rows=4917 width=8) (actual time=0.205..125.753 rows=500000.00 loops=1)
+   Workers Planned: 2
+   Workers Launched: 2
+   Buffers: shared hit=8808
+   ->  Parallel Seq Scan on test_patch  (cost=0.00..10570.83 rows=2049 width=8) (actual time=0.083..104.869 rows=166666.67 loops=3)
+         Filter: ((val % 2) = 0)
+         Rows Removed by Filter: 166666.67
+         Buffers: shared hit=8808
+ Planning:
+   Buffers: shared hit=8 read=1
+ Planning Time: 0.293 ms
+ Execution Time: 142.609 ms
+(12 rows)
+
+    Description of the patch is included and the related documentation is updated. No issues found.
+
+--
+Best regards,
+Maksim Simonov
